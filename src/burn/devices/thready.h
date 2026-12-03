@@ -444,13 +444,20 @@ struct threadystruct
 
 		our_callback = thread_callback;
 
-		INT32 our_thread_rv = pthread_create(&our_thread, NULL, ThreadyProc, NULL);
-
 		sprintf(our_event_str, "/fbn_our_event%x", getpid());
 		sprintf(wait_event_str, "/fbn_wait_event%x", getpid());
 
-		INT32 our_event_rv = ((our_event = sem_open(our_event_str, O_CREAT, 0644, 1)) == SEM_FAILED) ? -1 : 0;
-		INT32 wait_event_rv = ((wait_event = sem_open(wait_event_str, O_CREAT, 0644, 1)) == SEM_FAILED) ? -1 : 0;
+		// Both start at 0, as THREADY_PTHREAD's sem_init does: at 1 the thread runs once
+		// unasked and notify_wait() never waits for a blit. A name a crashed process of the
+		// same pid left behind is unlinked first, so its count is not inherited. The thread
+		// starts only once both are open, since it waits on our_event at once; with either
+		// missing there is no thread, and notify() draws on the caller's.
+		sem_unlink(our_event_str);
+		sem_unlink(wait_event_str);
+		INT32 our_event_rv = ((our_event = sem_open(our_event_str, O_CREAT | O_EXCL, 0644, 0)) == SEM_FAILED) ? -1 : 0;
+		INT32 wait_event_rv = ((wait_event = sem_open(wait_event_str, O_CREAT | O_EXCL, 0644, 0)) == SEM_FAILED) ? -1 : 0;
+
+		INT32 our_thread_rv = (our_event_rv == 0 && wait_event_rv == 0) ? pthread_create(&our_thread, NULL, ThreadyProc, NULL) : -1;
 
 		if (our_thread_rv == 0 && wait_event_rv == 0 && our_event_rv == 0) {
 			bprintf(0, _T("Thready: we're gonna git 'r dun!\n"));
