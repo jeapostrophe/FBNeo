@@ -38,6 +38,20 @@ static UINT32 m_flash_addr;
 
 static UINT8 *m_flash_page_data;
 
+// Each page as the ROM loaded it, kept the first time the page is changed (by the game, or by a
+// state or .nv load), so a state load can put back every page the state does not hold. Without
+// it a page written before the load and absent from the state kept its written bytes: the game
+// read another run's high scores after a load.
+static UINT8 **m_flash_page_orig;
+
+static void flash_keep_orig(UINT32 row)
+{
+	if (row < m_row_num && m_flash_page_orig[row] == NULL) {
+		m_flash_page_orig[row] = (UINT8*)malloc(m_flash_page_size); // not BurnMalloc: one a page would use up its table
+		memcpy(m_flash_page_orig[row], m_region + row * m_flash_page_size, m_flash_page_size);
+	}
+}
+
 static void flash_change_state(UINT8 state); // forward
 
 //-------------------------------------------------
@@ -92,12 +106,22 @@ void serflash_init(UINT8 *rom, INT32 length)
 
 	m_flash_page_data = (UINT8*)BurnMalloc(m_flash_page_size);
 	memset(m_flash_page_data, 0, m_flash_page_size);
+
+	m_flash_page_orig = (UINT8**)calloc(m_row_num, sizeof(UINT8*));
 }
 
 void serflash_exit()
 {
 	BurnFree(m_flashwritemap);
 	BurnFree(m_flash_page_data);
+
+	if (m_flash_page_orig) {
+		for (UINT32 i = 0; i < m_row_num; i++) {
+			free(m_flash_page_orig[i]);
+		}
+		free(m_flash_page_orig);
+		m_flash_page_orig = NULL;
+	}
 }
 
 static void serflash_hard_reset()
@@ -149,8 +173,20 @@ void serflash_nvram_read()
 		UINT32 page = 0xffffffff; // prevent stupidity when fbn state tallys nvram size
 		SCAN_VAR(page);
 
+		// A real load (a tally leaves page untouched): flash is the ROM's but for the pages
+		// the state holds, so every page changed since the ROM loaded goes back first.
+		if (page != 0xffffffff) {
+			for (UINT32 i = 0; i < m_row_num; i++) {
+				if (m_flash_page_orig[i]) {
+					memcpy(m_region + i * m_flash_page_size, m_flash_page_orig[i], m_flash_page_size);
+					m_flashwritemap[i] = 0;
+				}
+			}
+		}
+
 		while (page < size && page != END_MARKER)
 		{
+			flash_keep_orig(page);
 			m_flashwritemap[page] = 1;
 			ScanVar(m_region + page * m_flash_page_size, m_flash_page_size, "block");
 			SCAN_VAR(page);
@@ -274,6 +310,7 @@ void serflash_cmd_write(UINT8 data)
 					flash_change_state( BLOCK_ERASE );
 					if (m_flash_row < m_row_num)
 					{
+						flash_keep_orig(m_flash_row);
 						m_flashwritemap[m_flash_row] |= 1;
 						memset(m_region + m_flash_row * m_flash_page_size, 0xff, m_flash_page_size);
 					}
@@ -290,6 +327,7 @@ void serflash_cmd_write(UINT8 data)
 					flash_change_state( PAGE_PROGRAM );
 					if (m_flash_row < m_row_num)
 					{
+						flash_keep_orig(m_flash_row);
 						m_flashwritemap[m_flash_row] |= (memcmp(m_region + m_flash_row * m_flash_page_size, m_flash_page_data, m_flash_page_size) != 0);
 						memcpy(m_region + m_flash_row * m_flash_page_size, m_flash_page_data, m_flash_page_size);
 					}
