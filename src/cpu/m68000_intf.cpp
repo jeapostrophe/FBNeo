@@ -3,6 +3,22 @@
 #include "burnint.h"
 #include "m68000_intf.h"
 #include "m68000_debug.h"
+#include "rt_write_watch.h"
+
+struct rt_write_watch_state rt_ww;
+
+/* Each byte of the `n` at `p` the 68000 just wrote that the write-watch holds (rt_write_watch.h). */
+static void rt_ww_wrote_slow(const UINT8 *p, INT32 n)
+{
+	uintptr_t a = (uintptr_t)p;
+	if (a + n <= rt_ww.lo || a >= rt_ww.hi) return;
+	UINT32 pc = SekGetPPC(-1);
+	for (INT32 i = 0; i < n; i++)
+		if (a + i >= rt_ww.lo && a + i < rt_ww.hi)
+			rt_ww.cb(rt_ww.user, p + i, p[i], pc, 0);
+}
+
+#define RT_WW_WROTE(p, n) do { if (rt_ww.cb) rt_ww_wrote_slow((const UINT8 *)(p), (n)); } while (0)
 
 #if defined (BUILD_WIN32)
 	enum LuaMemHookType
@@ -295,6 +311,7 @@ inline static void WriteByte(UINT32 a, UINT8 d)
 	if ((uintptr_t)pr >= SEK_MAXHANDLER) {
 		a ^= 1;
 		pr[a & SEK_PAGEM] = (UINT8)d;
+		RT_WW_WROTE(pr + (a & SEK_PAGEM), 1);
 		return;
 	}
 	pSekExt->WriteByte[(uintptr_t)pr](a, d);
@@ -393,6 +410,7 @@ inline static void WriteWord(UINT32 a, UINT16 d)
 		else
 		{
 			*((UINT16*)(pr + (a & SEK_PAGEM))) = (UINT16)BURN_ENDIAN_SWAP_INT16(d);
+			RT_WW_WROTE(pr + (a & SEK_PAGEM), 2);
 			return;
 		}
 	}
@@ -518,6 +536,7 @@ inline static void WriteLong(UINT32 a, UINT32 d)
 		{
 			d = (d >> 16) | (d << 16);
 			*((UINT32*)(pr + (a & SEK_PAGEM))) = BURN_ENDIAN_SWAP_INT32(d);
+			RT_WW_WROTE(pr + (a & SEK_PAGEM), 4);
 
 			return;
 		}

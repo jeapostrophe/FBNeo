@@ -10,6 +10,7 @@
 
 #include "retro_common.h"
 #include "retro_input.h"
+#include "rt_write_watch.h"
 #include "retro_memory.h"
 #include "ugui_tools.h"
 #ifdef BUILD_PGM2
@@ -1235,6 +1236,22 @@ int CreateAllDatfiles(char* dat_folder)
 #endif
 
 	return nRet;
+}
+
+/* retro-trainer's write-watch (src/cpu/rt_write_watch.h): watch the `len` bytes from `start`, a
+   range of what retro_get_memory_data hands out, calling `cb` for each write a 68000 makes to one
+   of them. A null `cb` or a zero `len` ends the watch. Not part of the libretro API. */
+extern "C" RETRO_API void rt_write_watch(const uint8_t *start, size_t len, rt_write_watch_cb cb, void *user)
+{
+	if (!cb || !len || !start) {
+		rt_ww.cb = NULL;
+		rt_ww.lo = rt_ww.hi = 0;
+		return;
+	}
+	rt_ww.lo = (uintptr_t)start;
+	rt_ww.hi = (uintptr_t)start + len;
+	rt_ww.user = user;
+	rt_ww.cb = cb;
 }
 
 void retro_init()
