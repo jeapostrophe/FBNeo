@@ -1323,6 +1323,14 @@ INT32 pgmScan(INT32 nAction,INT32 *pnMin)
 		SCAN_VAR(pgm_z80_connect_bus);
 
 		ics2115_scan(nAction, pnMin);
+
+		// The cycles each CPU ran past the last frame are in no state, so a load starts the
+		// next frame from none, as a reset does. Kept from before the load, they made a state
+		// play on from another time than it was saved at: a run loaded into a core that had
+		// run something else parted from the same run loaded into a fresh core.
+		if (nAction & ACB_WRITE) {
+			nCyclesDone[0] = nCyclesDone[1] = nCyclesDone[2] = 0;
+		}
 	}
 
 	if (pPgmScanCallback) {
