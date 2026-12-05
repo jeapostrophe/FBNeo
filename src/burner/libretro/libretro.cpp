@@ -11,6 +11,7 @@
 #include "retro_common.h"
 #include "retro_input.h"
 #include "rt_write_watch.h"
+#include "rt_clock.h"
 #include "retro_memory.h"
 #include "ugui_tools.h"
 #ifdef BUILD_PGM2
@@ -3256,4 +3257,12 @@ TCHAR *StrLower(TCHAR *str)
 	szBuffer[length] = 0;
 
 	return &szBuffer[0];
+}
+
+/* retro-trainer's clock (src/burn/rt_clock.h): the wall clock the emulated machine reads from now
+   on, seconds since 1970-01-01 00:00:00 of its civil time; RT_CLOCK_HOST gives the host's back.
+   Not part of the libretro API. */
+extern "C" RETRO_API void rt_clock_set(int64_t wall)
+{
+	rt_clock_wall = wall;
 }

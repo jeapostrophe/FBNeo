@@ -3,6 +3,7 @@
 #include "version.h"
 #include "burnint.h"
 #include "timer.h"
+#include "rt_clock.h"
 //#include "burn_sound.h" // included in burnint.h
 #include "driverlist.h"
 
@@ -1725,6 +1726,20 @@ void StateRewindDoFrame(INT32 bDoRewind, INT32 bDoCancel, INT32 bIsPaused)
 #endif
 
 // ----------------------------------------------------------------------------
+// retro-trainer's clock (rt_clock.h)
+int64_t rt_clock_wall = RT_CLOCK_HOST;
+
+time_t rt_clock_time(void)
+{
+	return rt_clock_wall == RT_CLOCK_HOST ? time(NULL) : (time_t)rt_clock_wall;
+}
+
+struct tm *rt_clock_localtime(const time_t *t)
+{
+	return rt_clock_wall == RT_CLOCK_HOST ? localtime(t) : gmtime(t);
+}
+
+// ----------------------------------------------------------------------------
 // Get the local time - make tweaks if netgame or input recording/playback
 // tweaks are needed for the game to to remain in-sync! (pgm, neogeo, etc)
 struct MovieExtInfo
@@ -1775,8 +1790,8 @@ void BurnGetLocalTime(tm *nTime)
 			nTime->tm_year = 2018 - 1900;
 		}
 	} else {
-		time_t nLocalTime = time(NULL); // query current time from this machine
-		tm* tmLocalTime = localtime(&nLocalTime);
+		time_t nLocalTime = rt_clock_time(); // this machine's time, or the frontend's clock
+		tm* tmLocalTime = rt_clock_localtime(&nLocalTime);
 		if (tmLocalTime) {
 			memcpy(nTime, tmLocalTime, sizeof(*nTime));
 		} else {
@@ -1817,7 +1832,7 @@ void BurnRandomInit()
 	if (is_netgame_or_recording()) {
 		BurnRandomSetSeed(0x303808909313ULL);
 	} else {
-		BurnRandomSetSeed(time(NULL));
+		BurnRandomSetSeed(rt_clock_time());
 	}
 }
 

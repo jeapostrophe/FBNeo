@@ -2,6 +2,7 @@
 // Based on MAME driver by Luca Elia
 
 #include "tiles_generic.h"
+#include "rt_clock.h"
 #include "m68000_intf.h"
 #include "z80_intf.h"
 #include "m6502_intf.h"
@@ -11647,10 +11648,10 @@ UINT8 msm6242_read(UINT32 offset)
 	tm *systime;
 
 	if (msm6242_reg[0] & 1) {
-		systime = localtime(&msm6242_hold_time);
+		systime = rt_clock_localtime(&msm6242_hold_time);
 	} else {
-		time_t curtime = time(NULL);
-		systime = localtime(&curtime);
+		time_t curtime = rt_clock_time();
+		systime = rt_clock_localtime(&curtime);
 	}
 
 	switch (offset)
@@ -11695,7 +11696,7 @@ void msm6242_write(UINT32 offset, UINT8 data)
 {
 	if (offset == 0x0d) {
 		msm6242_reg[0] = data & 0x0f;
-		if (data & 1) msm6242_hold_time = time(NULL);
+		if (data & 1) msm6242_hold_time = rt_clock_time();
 	} else if (offset == 0x0e) {
 		msm6242_reg[1] = data & 0x0f;
 	} else if (offset == 0x0f) {
@@ -11712,7 +11713,7 @@ void msm6242_write(UINT32 offset, UINT8 data)
 void msm6242_reset()
 {
 	memset (msm6242_reg, 0, 3);
-	msm6242_hold_time = time(NULL);
+	msm6242_hold_time = rt_clock_time();
 }
 
 //--------------------------------------------------------------------------------------------------------------------
