@@ -193,6 +193,57 @@ static UINT32  area_write = 0;
 
 // Wait state config (WCR2 -> AreaWS[7]) - see sh3comn.c
 #define EAT(c) { m_sh4_icount -= c; sh3_total_cycles += c; }
+
+// The PC log (retro-trainer PLAN BX-80): with RT_SH3_PCLOG naming a file and RT_SH3_PCS a list
+// of hex addresses (commas between, at most RT_PCS_MAX), each instruction run at one of them
+// writes a line `p <address> <cycles> <burned>`: the SH-3's cycles since the log was opened and
+// how many of those Sh3BurnCycles burned (a read of the blitter's busy bit, a driver's idle
+// loop). Each Sh3NewFrame writes `f <cycles>`. It reads the CPU's counters and writes none, so
+// a run with the log is the run without it.
+#define RT_PCS_MAX 16
+static FILE   *rt_pc_log;
+static UINT32  rt_pcs[RT_PCS_MAX];
+static INT32   rt_pcs_n;         // 0 with no log: the run loops' one test
+static UINT64  rt_cycles_before; // of the frames that ended
+static UINT64  rt_burned;
+
+static void rt_pc_log_open()
+{
+	const char *path = getenv("RT_SH3_PCLOG");
+	const char *pcs = getenv("RT_SH3_PCS");
+
+	if (rt_pc_log) fclose(rt_pc_log);
+	rt_pc_log = NULL;
+	rt_pcs_n = 0;
+	rt_cycles_before = 0;
+	rt_burned = 0;
+	if (!path || !pcs) return;
+
+	while (*pcs && rt_pcs_n < RT_PCS_MAX) {
+		char *end;
+		UINT32 pc = strtoul(pcs, &end, 16);
+		if (end == pcs) break;
+		rt_pcs[rt_pcs_n++] = pc & AM;
+		pcs = (*end == ',') ? end + 1 : end;
+	}
+	if (*pcs || !rt_pcs_n || !(rt_pc_log = fopen(path, "w"))) {
+		bprintf(PRINT_ERROR, _T("RT_SH3_PCLOG: no log (RT_SH3_PCS is not 1 to %d hex addresses, or the file does not open)\n"), RT_PCS_MAX);
+		rt_pcs_n = 0;
+		return;
+	}
+	setvbuf(rt_pc_log, NULL, _IOLBF, 0); // a line is whole in the file once written
+}
+
+static void rt_pc_log_at(UINT32 pc)
+{
+	pc &= AM;
+	for (INT32 i = 0; i < rt_pcs_n; i++) {
+		if (rt_pcs[i] == pc) {
+			fprintf(rt_pc_log, "p %x %llu %llu\n", pc, (unsigned long long)(rt_cycles_before + sh3_total_cycles), (unsigned long long)rt_burned);
+			return;
+		}
+	}
+}
 static INT32  AreaWS1[7];
 static INT32  AreaWS2[7];
 //extern int counter;
@@ -711,11 +762,16 @@ INT32 Sh3TotalCycles()
 
 void Sh3NewFrame()
 {
+	if (rt_pcs_n) {
+		rt_cycles_before += sh3_total_cycles;
+		fprintf(rt_pc_log, "f %llu\n", (unsigned long long)rt_cycles_before);
+	}
 	sh3_total_cycles = 0;
 }
 
 void Sh3BurnCycles(INT32 cycles)
 {
+	rt_burned += cycles;
 	m_sh4_icount -= cycles;
 	sh3_total_cycles += cycles;
 }
@@ -885,10 +941,15 @@ void Sh3Init(INT32 num, INT32 hz, char md0, char md1, char md2, char md3, char m
 	Sh3SetClockCV1k(c_clock);
 
 	CpuCheatRegister(0, &sh3Config);
+
+	rt_pc_log_open();
 }
 
 void Sh3Exit()
 {
+	if (rt_pc_log) fclose(rt_pc_log);
+	rt_pc_log = NULL;
+	rt_pcs_n = 0;
 }
 
 void Sh3Open(const INT32 i)
@@ -4657,6 +4718,7 @@ static int Sh3Run_timerhack(int cycles)
 	{
 		if (m_delay)
 		{
+			if (rt_pcs_n) rt_pc_log_at(m_delay);
 			const UINT16 opcode = sh3_cpu_readop16((UINT32)(m_delay & AM));
 
 			m_delay = 0;
@@ -4666,6 +4728,7 @@ static int Sh3Run_timerhack(int cycles)
 		}
 		else
 		{
+			if (rt_pcs_n) rt_pc_log_at(m_pc);
 			const UINT16 opcode = sh3_cpu_readop16((UINT32)(m_pc & AM));
 
 			m_pc += 2;
@@ -4707,6 +4770,7 @@ static int Sh3Run_normal(int cycles)
 		INT32 tot_cyc_start = sh3_total_cycles;
 		if (m_delay)
 		{
+			if (rt_pcs_n) rt_pc_log_at(m_delay);
 			const UINT16 opcode = sh3_cpu_readop16((UINT32)(m_delay & AM));
 
 			m_delay = 0;
@@ -4716,6 +4780,7 @@ static int Sh3Run_normal(int cycles)
 		}
 		else
 		{
+			if (rt_pcs_n) rt_pc_log_at(m_pc);
 			const UINT16 opcode = sh3_cpu_readop16((UINT32)(m_pc & AM));
 
 			m_pc += 2;
