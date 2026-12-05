@@ -4,9 +4,11 @@
    that reads the date plays another game on another day. A frontend calls the exported
    `rt_clock_set` (src/burner/libretro/libretro.cpp) with the wall clock the machine is to read:
    seconds since 1970-01-01 00:00:00 of its civil time, with no zone, so gmtime() of it is the
-   broken-down time a game sees. It stands until the next call; the frontend moves it as it sees
-   fit (retro-trainer: a replay's recorded start plus the frames emulated since). RT_CLOCK_HOST,
-   the value before any call, gives the host's clock back.
+   broken-down time a game sees. It stands until the next call and does not move by itself: a chip
+   that is asked the time at every read (the v3021, the MSM6242s) reads that instant each time,
+   and one that takes the time once and counts on (the uPD4990A, the RTC9701) starts from it.
+   retro-trainer sets one date for every run, so a recording replays on the date it was played
+   on. RT_CLOCK_HOST, the value before any call, gives the host's clock back.
 
    BurnGetLocalTime (every clock chip that asks it: PGM's v3021, the Neo Geo's uPD4990A, CV1000's
    RTC9701, the TimeKeepers, the DS2404, the Super Kaneko Nova's MSM6242), BurnRandomInit's seed and
