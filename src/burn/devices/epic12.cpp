@@ -13,10 +13,10 @@ Redistributions may not be sold, nor may they be used in a commercial product or
 #include "rectangle.h"
 #include <math.h> // floor()
 
-static const int EP1C_VRAM_CLK_NANOSEC = 13;
+static const int EP1C_VRAM_CLK_HZ = 76800000; // the 12.8 MHz crystal times 6: 13.02 ns (13 makes every draw 0.16 % fast)
 static const int EP1C_SRAM_CLK_NANOSEC = 20;
-static const int EP1C_VRAM_H_LINE_PERIOD_NANOSEC = 63600;
-static const int EP1C_VRAM_H_LINE_DURATION_NANOSEC = 2160;
+static const int EP1C_VRAM_H_LINE_PERIOD_NANOSEC = 63594; // 407 dots of 6.4 MHz (buffi, cv1k_research/Video_Timings)
+static const int EP1C_VRAM_H_LINE_DURATION_NANOSEC = 2161; // 166 VRAM clocks
 static const int EP1C_FRAME_DURATION_NANOSEC = 16666666;
 static const int EP1C_DRAW_OPERATION_SIZE_BYTES = 20;
 static const int EP1C_CLIP_OPERATION_SIZE_BYTES = 2;
@@ -35,7 +35,12 @@ static const int OPERATION_CHUNK_SIZE_BYTES = 64;
 // of the SH-3, as well as the overhead between requests.
 static const int OPERATION_READ_CHUNK_INTERVAL_NS = 700;
 
+// Between two 64 byte chunks of an upload the Blitter gives the bus back for this long (buffi's PDF; MAME's
+// CV1K_UPLOAD_CHUNK_GAP_NANOSEC).
+static const int EP1C_UPLOAD_CHUNK_GAP_NANOSEC = 1130;
+
 static UINT64 m_blit_delay_ns = 0;
+static UINT64 m_blit_vram_clk = 0; // the list's draws so far, turned into time at its end
 static UINT16 m_blit_idle_op_bytes = 0;
 
 static void idle_blitter(UINT8 operation_size_bytes)
@@ -450,6 +455,8 @@ static inline UINT16 COPY_NEXT_WORD(UINT32 *addr)
 
 static void gfx_upload_shadow_copy(UINT32 *addr)
 {
+	const UINT32 chunk_offset = (*addr - m_gfx_addr) & (OPERATION_CHUNK_SIZE_BYTES - 1);
+
 	COPY_NEXT_WORD(addr);
 	COPY_NEXT_WORD(addr);
 	COPY_NEXT_WORD(addr);
@@ -478,6 +485,10 @@ static void gfx_upload_shadow_copy(UINT32 *addr)
 	// assertion also puts CPU into WAIT, if it needs uncached RAM accesses.
 	int num_sram_clk = (16 + dimx * dimy * 2 ) / 4;
 	m_blit_delay_ns += num_sram_clk * EP1C_SRAM_CLK_NANOSEC;
+	// An upload is written to VRAM as it arrives, with a gap on the bus between each 64 byte chunk.
+	m_blit_delay_ns += (UINT64)((chunk_offset + 16 + dimx * dimy * 2) / OPERATION_CHUNK_SIZE_BYTES) * EP1C_UPLOAD_CHUNK_GAP_NANOSEC;
+	// The bus is the cpu's too: it loses these cycles, two of its own each (as in MAME's sh7709s timing).
+	Sh3BusStall(num_sram_clk * 2);
 	m_blit_idle_op_bytes = 0;
 }
 
@@ -723,7 +734,7 @@ static void gfx_draw_shadow_copy(UINT32 *addr)
 	// Note: Details are from https://buffis.com/docs/CV1000_Blitter_Research_by_buffi.pdf
 	//       There may be mistakes.	
 	UINT32 num_vram_clk = src_dimx * src_dimy / 4 + dst_dimx * dst_dimy / 2 + src_num_vram_rows * 6 + dst_num_vram_rows * (20 + 11) + 12;
-	m_blit_delay_ns += num_vram_clk * EP1C_VRAM_CLK_NANOSEC;
+	m_blit_vram_clk += num_vram_clk;
 }
 
 static void gfx_draw(UINT32 *addr)
@@ -1046,7 +1057,9 @@ static void gfx_exec_write(UINT32 data)
 			// Create a copy of the blit list so we can safely thread it.
 			// Copying the Blitter operations will also estimate the delay needed for processing.
 			m_blit_delay_ns = 0;
+			m_blit_vram_clk = 0;
 			gfx_create_shadow_copy();
+			m_blit_delay_ns += m_blit_vram_clk * 1000000000 / EP1C_VRAM_CLK_HZ;
 
 			m_gfx_addr_shadowcopy = m_gfx_addr;
 
@@ -1068,8 +1081,9 @@ static void gfx_exec_write(UINT32 data)
 				}
 			} else {  // new method (buffis)
 				// Every EP1C_VRAM_H_LINE_PERIOD_NANOSEC, the Blitter will block other operations, due
-				// to fetching a horizontal line from VRAM for output.
-				m_blit_delay_ns += floor( m_blit_delay_ns / EP1C_VRAM_H_LINE_PERIOD_NANOSEC ) * EP1C_VRAM_H_LINE_DURATION_NANOSEC;
+				// to fetching a horizontal line from VRAM for output. The lines go on being fetched during the
+				// fetches themselves, so what a line leaves the list is the period less the fetch.
+				m_blit_delay_ns += m_blit_delay_ns / (EP1C_VRAM_H_LINE_PERIOD_NANOSEC - EP1C_VRAM_H_LINE_DURATION_NANOSEC) * EP1C_VRAM_H_LINE_DURATION_NANOSEC;
 
 				// Check if Blitter takes longer than a frame to render.
 				// In practice, there's a bit less time than this to allow for lack of slowdown but
