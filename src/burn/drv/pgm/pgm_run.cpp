@@ -842,6 +842,11 @@ static void ics2115_sound_irq(INT32 nState)
 	ZetSetIRQLine(0, nState);
 }
 
+static UINT16 __fastcall PgmVramReadWord(UINT32 a);
+static UINT8 __fastcall PgmVramReadByte(UINT32 a);
+static void __fastcall PgmVramWriteWord(UINT32 a, UINT16 d);
+static void __fastcall PgmVramWriteByte(UINT32 a, UINT8 d);
+
 INT32 pgmInit()
 {
 	BurnSetRefreshRate(59.185606);
@@ -915,6 +920,7 @@ INT32 pgmInit()
 			SekMapMemory((UINT8 *)PGMTxtRAM,	0x904000 | i, 0x905fff | i, MAP_RAM);
 			SekMapMemory((UINT8 *)PGMTxtRAM,	0x906000 | i, 0x906fff | i, MAP_RAM); // mirror
 			SekMapMemory((UINT8 *)PGMRowRAM,	0x907000 | i, 0x907fff | i, MAP_RAM);
+			SekMapHandler(9,					0x900000 | i, 0x907fff | i, MAP_READ | MAP_WRITE); // the accesses wait
 		}
 		
 		if (OldCodeMode) {
@@ -943,6 +949,11 @@ INT32 pgmInit()
 		SekSetWriteByteHandler(1,		PgmPaletteWriteByte);
 		SekSetWriteWordHandler(1,		PgmPaletteWriteWord);
 		
+		SekSetReadWordHandler(9,		PgmVramReadWord);
+		SekSetReadByteHandler(9,		PgmVramReadByte);
+		SekSetWriteWordHandler(9,		PgmVramWriteWord);
+		SekSetWriteByteHandler(9,		PgmVramWriteByte);
+
 		if (OldCodeMode) {
 			SekSetReadWordHandler(2,	PgmZ80ReadWord);
 			SekSetReadByteHandler(2,	PgmZ80ReadByte);
@@ -1051,6 +1062,66 @@ INT32 pgmExit()
 	nPGMMapperHack = 0;
 
 	return 0;
+}
+
+// The IGS023's hold on the 68000, as a real board's test-ROM results have it (MiSTer-devel/Arcade-IGSPGM_MiSTer,
+// util/vram_bench/results and util/sdr_stress/results: hw_*.jsonl, LA_FINDINGS.md; retro-trainer PLAN RT-134).
+#define PGM_LINE_CYCS	1280	// 64 us at 20 MHz
+#define PGM_HOLE_START	(PGM_LINE_CYCS - 6)	// the chip has its memory to itself from here in the line before a picture line
+#define PGM_HOLE_END	362		// to here in the line, two cycles sooner for each pixel the background is scrolled in its tile
+#define PGM_MICROCYCLE	16		// from there on: half the background's, half the cpu's
+
+static void PgmVramWait()
+{
+	static INT64 last = -1;		// the time the access before left: with nothing run since, this one is the same instruction's
+	static INT32 nth = 0;
+	INT64 now = SekTotalCycles();
+	nth = (now == last) ? nth + 1 : 1;
+	INT32 wait = 2;
+
+	if (~pgm_video_control & 0x0400) {	// bit 10: the cpu goes first
+		INT64 at = now + nth * 4;
+		INT32 line = (INT32)(at / PGM_LINE_CYCS) % 264;
+		INT32 pos = (INT32)(at % PGM_LINE_CYCS);
+		if (pos >= PGM_HOLE_START) {
+			line = (line + 1) % 264;
+			pos -= PGM_LINE_CYCS;
+		}
+		if (line < 224) {
+			INT32 end = PGM_HOLE_END - 2 * (pgm_bg_scrollx & 31);
+			if (pos < end) {
+				wait += end - pos;
+			} else {
+				INT32 phase = (pos - end) % PGM_MICROCYCLE;
+				if (phase && phase < PGM_MICROCYCLE / 2) wait += PGM_MICROCYCLE / 2 - phase;
+			}
+		}
+	}
+	SekIdle(wait);
+	last = SekTotalCycles();
+}
+
+static UINT8 *PgmVramAt(UINT32 a)
+{
+	a &= 0x7fff;
+	if (a < 0x4000) return (UINT8*)PGMBgRAM + (a & 0xfff);
+	if (a < 0x7000) return (UINT8*)PGMTxtRAM + (a & 0x1fff);
+	return (UINT8*)PGMRowRAM + (a & 0xfff);
+}
+
+static UINT16 __fastcall PgmVramReadWord(UINT32 a) { PgmVramWait(); return BURN_ENDIAN_SWAP_INT16(*(UINT16*)PgmVramAt(a & ~1)); }
+static UINT8 __fastcall PgmVramReadByte(UINT32 a) { PgmVramWait(); return PgmVramAt(a)[(a & 1) ? -1 : 1]; }
+static void __fastcall PgmVramWriteWord(UINT32 a, UINT16 d) { PgmVramWait(); *(UINT16*)PgmVramAt(a & ~1) = BURN_ENDIAN_SWAP_INT16(d); }
+static void __fastcall PgmVramWriteByte(UINT32 a, UINT8 d) { PgmVramWait(); PgmVramAt(a)[(a & 1) ? -1 : 1] = d; }
+
+// The sprite list's copy holds the 68000 off the bus: four 50 MHz clocks a word, five words a sprite.
+static void pgm_sprite_dma_hold()
+{
+	if (~pgm_video_control & 0x0001) return;
+	UINT16 *ram16 = (UINT16*)PGM68KRAM;
+	INT32 n = 0;
+	while (n < 256 && (ram16[n * 5 + 4] & 0x7fff) != 0) n++;
+	SekIdle((n < 256 ? n + 1 : n) * 5 * 4 * 20 / 50);
 }
 
 static void pgm_sprite_buffer()
@@ -1168,6 +1239,7 @@ INT32 pgmFrame()
 				SekSetIRQLine(6, CPU_IRQSTATUS_AUTO); // vblank - cart-controlled!
 				pgm_sprite_buffer();
 			}
+			if (i == 219) pgm_sprite_dma_hold(); // three lines before the blank
 			if (i == 218 && !nPGMDisableIRQ4) SekSetIRQLine(4, CPU_IRQSTATUS_AUTO); // verified on Dragon World II cart - Cart-controlled! 
 
 			CPU_RUN(0, Sek);
