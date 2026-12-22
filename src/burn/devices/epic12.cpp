@@ -299,8 +299,9 @@ static void blitter_delay_callback(int)
 {
 	m_blitter_busy = 0;
 	// The blitter asserts IRQ1 when it reaches the end of a list (buffi's logic analyser on a board,
-	// CV1000_Blitter_Research_by_buffi.pdf, "At the end of the sequence..."), and holds it until the
-	// game acknowledges it. HOLD drops it as the cpu takes it: the games acknowledge first thing.
+	// CV1000_Blitter_Research_by_buffi.pdf, "At the end of the sequence...").
+	// The board's line is held until the game acknowledges it (the CV1000 MiSTer core, blit_top.sv);
+	// HOLD drops it as the cpu takes it: the games acknowledge first thing.
 	Sh3SetIRQLine(1, CPU_IRQSTATUS_HOLD);
 	//bprintf(0, _T("cyc @ blitdelay callback: %d\n"), Sh3TotalCycles());
 }

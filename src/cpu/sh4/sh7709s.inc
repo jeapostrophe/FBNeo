@@ -37,6 +37,8 @@ static UINT32 m_burst_continuation_remaining_cycles;
 static UINT64 m_last_op_cycle_count;
 static UINT8 m_cache_port_free;
 
+static UINT64 sh7709s_mac_ready;	// when the multiplier is done
+
 static UINT32 sh7709s_access_addr;	// address of the last access below 0xe0000000 (MAME's arg0)
 static UINT32 sh7709s_pc;			// address of the instruction being executed
 static UINT64 sh7709s_cycle_base;	// sh3_total_cycles is reset every frame
@@ -46,6 +48,30 @@ static UINT64 sh7709s_cycle_base;	// sh3_total_cycles is reset every frame
 static inline UINT64 sh7709s_total_cycles()
 {
 	return sh7709s_cycle_base + (INT64)sh3_total_cycles;
+}
+
+// Fitted to a board, not taken from the manual: buffi's CV1000 benchmark on an Ibara PCB
+// (retro-trainer, analysis/slowdown/README.md, "Against the board").
+// Cycles from a multiply to its MACH/MACL being read: from CPU INTEGER (28.0 a round), where they
+// also stand for what the loop's taken branch costs beyond this core's count.
+#define SH7709S_MUL_LONG	9
+#define SH7709S_MUL_WORD	8
+// From CPU MEMORY: how much sooner than MAME's sum a line is in, and what a dirty line's
+// write-back leaves of the bus to pay for afterwards (MAME's sum gives 34).
+#define SH7709S_FILL_SOONER	3
+#define SH7709S_WRITE_BACK	10
+
+static inline void sh7709s_mac_wait()
+{
+	if (!sh7709s_enabled) return;
+	UINT64 now = sh7709s_total_cycles();
+	if (sh7709s_mac_ready > now) EAT((INT32)(sh7709s_mac_ready - now));
+}
+
+static inline void sh7709s_multiply(INT32 cycles)
+{
+	sh7709s_mac_wait();
+	sh7709s_mac_ready = sh7709s_total_cycles() + cycles;
 }
 
 static inline UINT16 sh7709s_bcr2() { return m_sh3internal_upper[SH3_BSC_BCR12] & 0xffff; }
@@ -66,6 +92,7 @@ static void sh7709s_reset()
 	sh7709s_access_addr = 0;
 	sh7709s_pc = 0;
 	sh7709s_cycle_base = 0;
+	sh7709s_mac_ready = 0;
 }
 
 static void sh7709s_power_on_registers()
@@ -295,10 +322,8 @@ static UINT32 sh7709s_miss_penalty(UINT32 address, INT32 write, UINT32 cpu_penal
 	{
 		if (sh7709s_is_sdram_region(m_wb_address))
 		{
-			m_wb_active_cycles += sh7709s_mcr_tpc() * 2;
-			m_wb_active_cycles += 3 * 2;
+			m_wb_active_cycles = SH7709S_WRITE_BACK;
 			m_burst_continuation_remaining_cycles = 0;
-			m_wb_active_cycles += (1 + sh7709s_mcr_rcd() + 4 + sh7709s_mcr_trwl() + sh7709s_get_wcr1_timing(area) + sh7709s_mcr_tpc()) * 2;
 		}
 		else
 		{
@@ -312,6 +337,7 @@ static UINT32 sh7709s_miss_penalty(UINT32 address, INT32 write, UINT32 cpu_penal
 	else if (sh7709s_is_sdram_region(address) && sh7709s_is_cacheable(address))
 		m_burst_continuation_remaining_cycles = (3 + sh7709s_mcr_tpc()) * 2;
 
+	if (sh7709s_is_sdram_region(address) && sh7709s_is_cacheable(address)) return cpu_penalty + (bus_penalty * 2) - SH7709S_FILL_SOONER;
 	return cpu_penalty + (bus_penalty * 2);
 }
 
