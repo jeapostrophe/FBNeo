@@ -1070,7 +1070,7 @@ static void gfx_exec_write(UINT32 data)
 				{
 					m_blitter_busy = 1;
 					int delay = epic12_device_blit_delay*(15 * m_delay_scale / 50);
-					INT32 cycles = (INT32)((double)((double)delay / 1000000000) * sh4_get_cpu_speed());
+					INT32 cycles = (INT32)((INT64)delay * sh4_get_cpu_speed() / 1000000000);
 
 					//bprintf(0, _T("old_blitter_delay  %d   cycles  %d\n"),delay, cycles);
 
@@ -1094,7 +1094,8 @@ static void gfx_exec_write(UINT32 data)
 
 				m_blitter_busy = 1;
 
-				INT32 cycles = (INT32)((double)((double)m_blit_delay_ns / 1000000000) * sh4_get_cpu_speed());
+				// In integers: -ffast-math let each compiler order the doubles its own way, a cycle apart.
+				INT32 cycles = (INT32)(m_blit_delay_ns * (UINT64)sh4_get_cpu_speed() / 1000000000);
 
 				//bprintf(0, _T("new blit_delay  %I64d   cycles  %d\n"),m_blit_delay_ns, cycles);
 
