@@ -38,6 +38,7 @@ static UINT64 m_last_op_cycle_count;
 static UINT8 m_cache_port_free;
 
 static UINT64 sh7709s_mac_ready;	// when the multiplier is done
+static UINT8 sh7709s_data_accessed;	// since the last conditional branch taken
 
 static UINT32 sh7709s_access_addr;	// address of the last access below 0xe0000000 (MAME's arg0)
 static UINT32 sh7709s_pc;			// address of the instruction being executed
@@ -50,16 +51,25 @@ static inline UINT64 sh7709s_total_cycles()
 	return sh7709s_cycle_base + (INT64)sh3_total_cycles;
 }
 
-// Fitted to a board, not taken from the manual: buffi's CV1000 benchmark on an Ibara PCB
-// (retro-trainer, analysis/slowdown/README.md, "Against the board").
-// Cycles from a multiply to its MACH/MACL being read: from CPU INTEGER (28.0 a round), where they
-// also stand for what the loop's taken branch costs beyond this core's count.
+// What MAME's rules leave out, set by buffi's CV1000 benchmark on an Ibara PCB (retro-trainer,
+// analysis/slowdown/README.md, "Against the board"); not the manual's figures.
+//
+// From a multiply's start to MACH/MACL being ready. The manual has 5 at most for a long one; on the
+// board it also holds the cache's port, so nothing is fetched meanwhile (Spelunkomp's docs/SLOWDOWN.md).
+// CPU INTEGER's loop (mul.l, a load, sts macl; 28.0 cycles a round) sets the long one, and the word one
+// is a cycle less, as in that note: no test here times it.
 #define SH7709S_MUL_LONG	9
 #define SH7709S_MUL_WORD	8
-// From CPU MEMORY: how much sooner than MAME's sum a line is in, and what a dirty line's
-// write-back leaves of the bus to pay for afterwards (MAME's sum gives 34).
-#define SH7709S_FILL_SOONER	3
-#define SH7709S_WRITE_BACK	10
+// A line filled from the SDRAM, and one that pushes a dirty line out: MAME's sums are 21 cycles and 42.
+// HS3, a near cycle accurate SH7709S, takes 18 and about 33 (the same note); these come to 17 and 32,
+// which CPU MEMORY needs.
+#define SH7709S_FILL_SOONER	4
+#define SH7709S_WRITE_BACK	15
+// Code is looked up only where data is accessed, so a loop with no access never pays for its own
+// fetches: a cycle a taken conditional branch then (RAMP CPU LOGIC).
+#define SH7709S_LOOP_FETCH	1
+// RTS waits for a PR written just before it (CPU DIVIDE).
+#define SH7709S_RETURN		1
 
 static inline void sh7709s_mac_wait()
 {
@@ -72,6 +82,18 @@ static inline void sh7709s_multiply(INT32 cycles)
 {
 	sh7709s_mac_wait();
 	sh7709s_mac_ready = sh7709s_total_cycles() + cycles;
+}
+
+// a conditional branch taken
+static inline void sh7709s_loop_fetch()
+{
+	if (sh7709s_enabled && !sh7709s_data_accessed) EAT(SH7709S_LOOP_FETCH);
+	sh7709s_data_accessed = 0;
+}
+
+static inline void sh7709s_return()
+{
+	if (sh7709s_enabled) EAT(SH7709S_RETURN);
 }
 
 static inline UINT16 sh7709s_bcr2() { return m_sh3internal_upper[SH3_BSC_BCR12] & 0xffff; }
@@ -93,6 +115,7 @@ static void sh7709s_reset()
 	sh7709s_pc = 0;
 	sh7709s_cycle_base = 0;
 	sh7709s_mac_ready = 0;
+	sh7709s_data_accessed = 0;
 }
 
 static void sh7709s_power_on_registers()
@@ -388,6 +411,7 @@ static inline UINT32 sh7709s_access_penalty(UINT32 address, INT32 write)
 
 static inline void sh7709s_update_access_cycles(UINT32 address, INT32 write)
 {
+	sh7709s_data_accessed = 1;
 	// cacheable instruction fetches are sampled at each data access
 	if (sh7709s_is_cacheable(sh7709s_pc))
 	{

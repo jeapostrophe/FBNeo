@@ -1478,6 +1478,7 @@ static inline void BF(const UINT16 opcode)
 	{
 		INT32 disp = ((INT32)(opcode&0xff) << 24) >> 24;
 		m_pc = m_ea = m_pc + disp * 2 + 2;
+		sh7709s_loop_fetch();
 		sh3_total_cycles += 2;
 	}
 }
@@ -1493,6 +1494,7 @@ static inline void BFS(const UINT16 opcode)
 		INT32 disp = ((INT32)(opcode&0xff) << 24) >> 24;
 		m_delay = m_pc;
 		m_pc = m_ea = m_pc + disp * 2 + 2;
+		sh7709s_loop_fetch();
 		sh3_total_cycles += 1;
 	}
 }
@@ -1571,6 +1573,7 @@ static inline void BT(const UINT16 opcode)
 	{
 		INT32 disp = ((INT32)(opcode&0xff) << 24) >> 24;
 		m_pc = m_ea = m_pc + disp * 2 + 2;
+		sh7709s_loop_fetch();
 		sh3_total_cycles += 2;
 	}
 }
@@ -1586,6 +1589,7 @@ static inline void BTS(const UINT16 opcode)
 		INT32 disp = ((INT32)(opcode&0xff) << 24) >> 24;
 		m_delay = m_pc;
 		m_pc = m_ea = m_pc + disp * 2 + 2;
+		sh7709s_loop_fetch();
 		sh3_total_cycles += 1;
 	}
 }
@@ -1596,6 +1600,7 @@ static inline void BTS(const UINT16 opcode)
  */
 static inline void CLRMAC(const UINT16 opcode)
 {
+	sh7709s_mac_wait();
 	m_mach = 0;
 	m_macl = 0;
 }
@@ -2073,12 +2078,14 @@ static inline void LDCMVBR(const UINT16 opcode)
 /*  LDS     Rm,MACH */
 static inline void LDSMACH(const UINT16 opcode)
 {
+	sh7709s_mac_wait();
 	m_mach = m_r[Rn];
 }
 
 /*  LDS     Rm,MACL */
 static inline void LDSMACL(const UINT16 opcode)
 {
+	sh7709s_mac_wait();
 	m_macl = m_r[Rn];
 }
 
@@ -2091,6 +2098,7 @@ static inline void LDSPR(const UINT16 opcode)
 /*  LDS.L   @Rm+,MACH */
 static inline void LDSMMACH(const UINT16 opcode)
 {
+	sh7709s_mac_wait();
 	m_ea = m_r[Rn];
 	m_mach = RL(m_ea );
 	m_r[Rn] += 4;
@@ -2099,6 +2107,7 @@ static inline void LDSMMACH(const UINT16 opcode)
 /*  LDS.L   @Rm+,MACL */
 static inline void LDSMMACL(const UINT16 opcode)
 {
+	sh7709s_mac_wait();
 	m_ea = m_r[Rn];
 	m_macl = RL(m_ea );
 	m_r[Rn] += 4;
@@ -2115,6 +2124,7 @@ static inline void LDSMPR(const UINT16 opcode)
 /*  MAC.L   @Rm+,@Rn+ */
 static inline void MAC_L(const UINT16 opcode)
 {
+	sh7709s_multiply(SH7709S_MUL_LONG);
 	UINT32 m = Rm; UINT32 n = Rn;
 
 	UINT32 RnL, RnH, RmL, RmH, Res0, Res1, Res2;
@@ -2194,6 +2204,7 @@ static inline void MAC_L(const UINT16 opcode)
 /*  MAC.W   @Rm+,@Rn+ */
 static inline void MAC_W(const UINT16 opcode)
 {
+	sh7709s_multiply(SH7709S_MUL_WORD);
 	UINT32 m = Rm; UINT32 n = Rn;
 
 	INT32 tempm, tempn, dest, src, ans;
@@ -2661,6 +2672,7 @@ static inline void RTE(const UINT16 opcode)
 /*  RTS */
 static inline void RTS(const UINT16 opcode)
 {
+	sh7709s_return();
 	m_delay = m_pc;
 	m_pc = m_ea = m_pr;
 	sh3_total_cycles += 1;
@@ -5716,7 +5728,7 @@ static Sh3OpHandler Sh3Resolve_execute_one(const UINT16 opcode)
 static void Sh3BuildOpTable()
 {
 	// register-only, single cycle handlers: can be replayed back to back
-	static const Sh3OpHandler plain[] = { ADD, ADDI, ADDC, ADDV, AND, ANDI, OR, ORI, XOR, XORI, NOT, NEG, NEGC, SUB, SUBC, SUBV, MOV, MOVI, EXTSB, EXTSW, EXTUB, EXTUW, SHAL, SHAR, SHLL, SHLL2, SHLL8, SHLL16, SHLR, SHLR2, SHLR8, SHLR16, ROTL, ROTR, ROTCL, ROTCR, CMPEQ, CMPGE, CMPGT, CMPHI, CMPHS, CMPPL, CMPPZ, CMPSTR, CMPIM, TST, TSTI, DIV0S, DIV0U, DIV1, SWAPB, SWAPW, XTRCT, CLRT, SETT, CLRMAC, MOVT, STSPR, STCGBR, LDCGBR, LDSMACH, LDSMACL, LDSPR, SHAD, SHLD, NOP };
+	static const Sh3OpHandler plain[] = { ADD, ADDI, ADDC, ADDV, AND, ANDI, OR, ORI, XOR, XORI, NOT, NEG, NEGC, SUB, SUBC, SUBV, MOV, MOVI, EXTSB, EXTSW, EXTUB, EXTUW, SHAL, SHAR, SHLL, SHLL2, SHLL8, SHLL16, SHLR, SHLR2, SHLR8, SHLR16, ROTL, ROTR, ROTCL, ROTCR, CMPEQ, CMPGE, CMPGT, CMPHI, CMPHS, CMPPL, CMPPZ, CMPSTR, CMPIM, TST, TSTI, DIV0S, DIV0U, DIV1, SWAPB, SWAPW, XTRCT, CLRT, SETT, MOVT, STSPR, STCGBR, LDCGBR, LDSPR, SHAD, SHLD, NOP };
 	// handlers that change the pc or start a delay slot
 	static const Sh3OpHandler flow[] = { BF, BFS, BRA, BRAF, BSR, BSRF, BT, BTS, JMP, JSR, RTE, RTS, SLEEP, TRAPA };
 
