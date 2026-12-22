@@ -212,7 +212,7 @@ static INT32 sh3_run_end;
 // reads the CPU's counters and writes none, so a run with it is the run without it. A line is
 // one write(), so the file holds every line written however the process ends (libretro's stdio
 // is its own, with no line mode).
-#define RT_PCS_MAX 16
+#define RT_PCS_MAX 64
 static int     rt_pc_log = -1;
 static UINT32  rt_pcs[RT_PCS_MAX];
 static INT32   rt_pcs_n;         // 0 with no log: the run loops' one test
