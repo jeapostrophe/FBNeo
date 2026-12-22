@@ -31,6 +31,7 @@ static int m_flash_page_addr;
 static UINT32 m_flash_page_index;
 
 static UINT8 *m_flashwritemap;
+static UINT8 **m_flash_rompage; // retro-trainer: a page's bytes from before its first change (NULL: never changed)
 
 static UINT8 m_last_flash_cmd;
 
@@ -44,6 +45,15 @@ static INT64 m_read_time = 0;
 static INT64 m_busy_until = -1;
 
 static void flash_change_state(UINT8 state); // forward
+
+// retro-trainer: called before a page of m_region is changed, by the game or by a load
+static void flash_keep_rompage(UINT32 page)
+{
+	if (m_flash_rompage[page] == NULL) {
+		m_flash_rompage[page] = (UINT8*)malloc(m_flash_page_size);
+		memcpy(m_flash_rompage[page], m_region + page * m_flash_page_size, m_flash_page_size);
+	}
+}
 
 //-------------------------------------------------
 //  device_start - device-specific startup
@@ -96,6 +106,8 @@ void serflash_init(UINT8 *rom, INT32 length)
 	m_flashwritemap = (UINT8*)BurnMalloc(m_row_num);
 	memset(m_flashwritemap, 0, m_row_num);
 
+	m_flash_rompage = (UINT8**)calloc(m_row_num, sizeof(UINT8*));
+
 	m_flash_page_data = (UINT8*)BurnMalloc(m_flash_page_size);
 	memset(m_flash_page_data, 0, m_flash_page_size);
 }
@@ -104,6 +116,11 @@ void serflash_exit()
 {
 	m_time_cb = NULL;
 	m_busy_until = -1;
+	if (m_flash_rompage) { // NULL where the game's set did not load
+		for (UINT32 page = 0; page < m_row_num; page++) free(m_flash_rompage[page]);
+		free(m_flash_rompage);
+		m_flash_rompage = NULL;
+	}
 	BurnFree(m_flashwritemap);
 	BurnFree(m_flash_page_data);
 }
@@ -161,8 +178,18 @@ void serflash_nvram_read()
 		while (page < size && page != END_MARKER)
 		{
 			m_flashwritemap[page] = 1;
+			flash_keep_rompage(page);
 			ScanVar(m_region + page * m_flash_page_size, m_flash_page_size, "block");
 			SCAN_VAR(page);
+		}
+	}
+
+	// retro-trainer: a state holds the pages written by its time. One written since goes back to
+	// what it was, or the game reads a write that has not happened yet.
+	for (int page = 0; page < size; page++)
+	{
+		if (m_flash_rompage[page] && !m_flashwritemap[page]) {
+			memcpy(m_region + page * m_flash_page_size, m_flash_rompage[page], m_flash_page_size);
 		}
 	}
 }
@@ -288,6 +315,7 @@ void serflash_cmd_write(UINT8 data)
 					flash_change_state( BLOCK_ERASE );
 					if (m_flash_row < m_row_num)
 					{
+						flash_keep_rompage(m_flash_row);
 						m_flashwritemap[m_flash_row] |= 1;
 						memset(m_region + m_flash_row * m_flash_page_size, 0xff, m_flash_page_size);
 					}
@@ -304,6 +332,7 @@ void serflash_cmd_write(UINT8 data)
 					flash_change_state( PAGE_PROGRAM );
 					if (m_flash_row < m_row_num)
 					{
+						flash_keep_rompage(m_flash_row);
 						m_flashwritemap[m_flash_row] |= (memcmp(m_region + m_flash_row * m_flash_page_size, m_flash_page_data, m_flash_page_size) != 0);
 						memcpy(m_region + m_flash_row * m_flash_page_size, m_flash_page_data, m_flash_page_size);
 					}
