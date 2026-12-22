@@ -32,6 +32,10 @@ void Sh3SetCacheTiming(INT32 enable);
 // stall cycles of an access made by a device handler (address with its region bits)
 void Sh3UpdateAccessCycles(UINT32 address, INT32 write);
 INT32 Sh3GetCacheTiming();
+// the timing model's own state, for a driver to keep: its size, and it copied out and in
+INT32 Sh3CacheTimingSize();
+void Sh3CacheTimingSave(void *data);
+void Sh3CacheTimingLoad(const void *data);
 // cpu cycles lost to a device using the bus (only with cache timing)
 void Sh3BusStall(INT32 cycles);
 
