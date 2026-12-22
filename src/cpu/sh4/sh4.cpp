@@ -1859,6 +1859,7 @@ static inline void DIV1(const UINT16 opcode)
 /*  DMULS.L Rm,Rn */
 static inline void DMULS(const UINT16 opcode)
 {
+	sh7709s_multiply(SH7709S_MUL_LONG);
 	UINT32 m = Rm; UINT32 n = Rn;
 
 	UINT32 RnL, RnH, RmL, RmH, Res0, Res1, Res2;
@@ -1910,6 +1911,7 @@ static inline void DMULS(const UINT16 opcode)
 /*  DMULU.L Rm,Rn */
 static inline void DMULU(const UINT16 opcode)
 {
+	sh7709s_multiply(SH7709S_MUL_LONG);
 	UINT32 m = Rm; UINT32 n = Rn;
 
 	UINT32 RnL, RnH, RmL, RmH, Res0, Res1, Res2;
@@ -2525,6 +2527,7 @@ void MOVT(const UINT16 opcode)
 /*  MUL.L   Rm,Rn */
 static inline void MULL(const UINT16 opcode)
 {
+	sh7709s_multiply(SH7709S_MUL_LONG);
 	m_macl = m_r[Rn] * m_r[Rm];
 	sh3_total_cycles += 1;
 }
@@ -2532,12 +2535,14 @@ static inline void MULL(const UINT16 opcode)
 /*  MULS    Rm,Rn */
 static inline void MULS(const UINT16 opcode)
 {
+	sh7709s_multiply(SH7709S_MUL_WORD);
 	m_macl = (INT16) m_r[Rn] * (INT16) m_r[Rm];
 }
 
 /*  MULU    Rm,Rn */
 static inline void MULU(const UINT16 opcode)
 {
+	sh7709s_multiply(SH7709S_MUL_WORD);
 	m_macl = (UINT16) m_r[Rn] * (UINT16) m_r[Rm];
 }
 
@@ -2809,12 +2814,14 @@ static inline void STCMVBR(const UINT16 opcode)
 /*  STS     MACH,Rn */
 static inline void STSMACH(const UINT16 opcode)
 {
+	sh7709s_mac_wait();
 	m_r[Rn] = m_mach;
 }
 
 /*  STS     MACL,Rn */
 static inline void STSMACL(const UINT16 opcode)
 {
+	sh7709s_mac_wait();
 	m_r[Rn] = m_macl;
 }
 
@@ -2827,6 +2834,7 @@ static inline void STSPR(const UINT16 opcode)
 /*  STS.L   MACH,@-Rn */
 static inline void STSMMACH(const UINT16 opcode)
 {
+	sh7709s_mac_wait();
 	UINT32 n = Rn;
 
 	m_r[n] -= 4;
@@ -2837,6 +2845,7 @@ static inline void STSMMACH(const UINT16 opcode)
 /*  STS.L   MACL,@-Rn */
 static inline void STSMMACL(const UINT16 opcode)
 {
+	sh7709s_mac_wait();
 	UINT32 n = Rn;
 
 	m_r[n] -= 4;
@@ -5707,7 +5716,7 @@ static Sh3OpHandler Sh3Resolve_execute_one(const UINT16 opcode)
 static void Sh3BuildOpTable()
 {
 	// register-only, single cycle handlers: can be replayed back to back
-	static const Sh3OpHandler plain[] = { ADD, ADDI, ADDC, ADDV, AND, ANDI, OR, ORI, XOR, XORI, NOT, NEG, NEGC, SUB, SUBC, SUBV, MOV, MOVI, EXTSB, EXTSW, EXTUB, EXTUW, SHAL, SHAR, SHLL, SHLL2, SHLL8, SHLL16, SHLR, SHLR2, SHLR8, SHLR16, ROTL, ROTR, ROTCL, ROTCR, CMPEQ, CMPGE, CMPGT, CMPHI, CMPHS, CMPPL, CMPPZ, CMPSTR, CMPIM, TST, TSTI, DIV0S, DIV0U, DIV1, MULU, MULS, SWAPB, SWAPW, XTRCT, CLRT, SETT, CLRMAC, MOVT, STSMACH, STSMACL, STSPR, STCGBR, LDCGBR, LDSMACH, LDSMACL, LDSPR, SHAD, SHLD, NOP };
+	static const Sh3OpHandler plain[] = { ADD, ADDI, ADDC, ADDV, AND, ANDI, OR, ORI, XOR, XORI, NOT, NEG, NEGC, SUB, SUBC, SUBV, MOV, MOVI, EXTSB, EXTSW, EXTUB, EXTUW, SHAL, SHAR, SHLL, SHLL2, SHLL8, SHLL16, SHLR, SHLR2, SHLR8, SHLR16, ROTL, ROTR, ROTCL, ROTCR, CMPEQ, CMPGE, CMPGT, CMPHI, CMPHS, CMPPL, CMPPZ, CMPSTR, CMPIM, TST, TSTI, DIV0S, DIV0U, DIV1, SWAPB, SWAPW, XTRCT, CLRT, SETT, CLRMAC, MOVT, STSPR, STCGBR, LDCGBR, LDSMACH, LDSMACL, LDSPR, SHAD, SHLD, NOP };
 	// handlers that change the pc or start a delay slot
 	static const Sh3OpHandler flow[] = { BF, BFS, BRA, BRAF, BSR, BSRF, BT, BTS, JMP, JSR, RTE, RTS, SLEEP, TRAPA };
 
