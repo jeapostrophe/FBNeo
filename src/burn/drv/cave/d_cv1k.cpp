@@ -677,12 +677,13 @@ static INT32 DrvFrame()
 }
 
 // The slowdown model's own state (the cpu's cache and bus, the flash's page read), so a game goes on
-// from a state as it would have without one. One area, all or nothing: a state from before it was
-// kept ends without it, and starts the model cold.
+// from a state as it would have without one. A state from before it was kept starts the model cold:
+// it ends without this area, or (one of an older core still) has zeros here, so the area names itself.
 static void TimingScan(INT32 nAction)
 {
+	static const UINT64 nName = 0x316d69746b317663ULL; // "cv1ktim1"
 	static UINT64 nTiming[0x2200 / sizeof(UINT64)];
-	const INT32 nLen = 2 * sizeof(UINT64) + Sh3CacheTimingSize();
+	const INT32 nLen = 3 * sizeof(UINT64) + Sh3CacheTimingSize();
 	if (nLen > (INT32)sizeof(nTiming)) {
 		bprintf(PRINT_ERROR, _T("cv1k: the timing model's state is %d bytes, over its area\n"), nLen);
 		return;
@@ -691,17 +692,20 @@ static void TimingScan(INT32 nAction)
 	if (nAction & ACB_WRITE) {
 		flash_cycle_base = 0; // cold, as Sh3Scan and serflash_scan leave the rest
 		serflash_set_busy_until(-1);
+		nTiming[0] = 0; // the load below may leave the area alone
+	} else {
+		nTiming[0] = nName;
+		nTiming[1] = flash_cycle_base;
+		nTiming[2] = serflash_get_busy_until();
+		Sh3CacheTimingSave(&nTiming[3]);
 	}
 
-	nTiming[0] = flash_cycle_base;
-	nTiming[1] = serflash_get_busy_until();
-	Sh3CacheTimingSave(&nTiming[2]);
 	ScanVar(nTiming, nLen, "tail: cv1k timing");
 
-	if (nAction & ACB_WRITE) {
-		flash_cycle_base = nTiming[0];
-		serflash_set_busy_until(nTiming[1]);
-		Sh3CacheTimingLoad(&nTiming[2]);
+	if ((nAction & ACB_WRITE) && nTiming[0] == nName) {
+		flash_cycle_base = nTiming[1];
+		serflash_set_busy_until(nTiming[2]);
+		Sh3CacheTimingLoad(&nTiming[3]);
 	}
 }
 
