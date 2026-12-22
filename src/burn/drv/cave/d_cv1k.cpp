@@ -595,16 +595,16 @@ static INT32 DrvFrame()
 		nPrevBurnCPUSpeedAdjust = nBurnCPUSpeedAdjust;
 		nPrevCPUTenth = DrvDips[3];
 
-		INT32 i_percent = ((double)100 * nBurnCPUSpeedAdjust / 256) + 0.5; // whole percent comes from UI
-		double dPercent = i_percent + (0.1 * (DrvDips[3] & 0xf)); // .x tenth percent comes from DIPS
+		// in integers, so every compiler makes the same clock
+		INT32 nPermille = (100 * nBurnCPUSpeedAdjust + 128) / 256 * 10 + (DrvDips[3] & 0xf); // whole percent from the UI, tenths from the DIPs
 
-		DriverClock = (INT32)((INT64)SH3_CLOCK * dPercent / 100);
-		speedhack_burn = (double)((double)DriverClock / 1000000) * 10; // 10us
+		DriverClock = (INT32)((INT64)SH3_CLOCK * nPermille / 1000);
+		speedhack_burn = DriverClock / 100000; // 10us
 
 		Sh3SetClockCV1k(DriverClock);
 		ymz770_set_buffered(Sh3TotalCycles, DriverClock);
 
-		bprintf(0, _T("Main Clock %d  at %0.1f%%  Adjusted Clock %d\n"), SH3_CLOCK, dPercent, DriverClock);
+		bprintf(0, _T("Main Clock %d  at %0.1f%%  Adjusted Clock %d\n"), SH3_CLOCK, nPermille / 10.0, DriverClock);
 	}
 	// set blitter delay, blitter threading & speedhack via dip setting
 	{
@@ -676,6 +676,35 @@ static INT32 DrvFrame()
 	return 0;
 }
 
+// The slowdown model's own state (the cpu's cache and bus, the flash's page read), so a game goes on
+// from a state as it would have without one. One area, all or nothing: a state from before it was
+// kept ends without it, and starts the model cold.
+static void TimingScan(INT32 nAction)
+{
+	static UINT64 nTiming[0x2200 / sizeof(UINT64)];
+	const INT32 nLen = 2 * sizeof(UINT64) + Sh3CacheTimingSize();
+	if (nLen > (INT32)sizeof(nTiming)) {
+		bprintf(PRINT_ERROR, _T("cv1k: the timing model's state is %d bytes, over its area\n"), nLen);
+		return;
+	}
+
+	if (nAction & ACB_WRITE) {
+		flash_cycle_base = 0; // cold, as Sh3Scan and serflash_scan leave the rest
+		serflash_set_busy_until(-1);
+	}
+
+	nTiming[0] = flash_cycle_base;
+	nTiming[1] = serflash_get_busy_until();
+	Sh3CacheTimingSave(&nTiming[2]);
+	ScanVar(nTiming, nLen, "tail: cv1k timing");
+
+	if (nAction & ACB_WRITE) {
+		flash_cycle_base = nTiming[0];
+		serflash_set_busy_until(nTiming[1]);
+		Sh3CacheTimingLoad(&nTiming[2]);
+	}
+}
+
 static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
 {
 	if (pnMin) {
@@ -694,13 +723,17 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
 		epic12_scan(nAction, pnMin);
 
 		SCAN_VAR(nExtraCycles);
-		if (nAction & ACB_WRITE) flash_cycle_base = 0; // retro-trainer: not in the state (its format is unchanged)
 
 		hold_coin.scan();
 	}
 
 	serflash_scan(nAction, pnMin); // writes back to flash (hiscores ddpdfk, etc) here
 	rtc9701_scan(nAction, pnMin); // eeprom (nvram) lives here
+
+	if (nAction & ACB_DRIVER_DATA)
+	{
+		TimingScan(nAction); // last: states from before it end here
+	}
 
 	return 0;
 }

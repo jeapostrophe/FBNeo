@@ -541,8 +541,8 @@ void Sh3SetClockCV1k(INT32 clock)
 	// cpu rate change
 	// scale-up using integer representing floating point (ii.fffff, 1 = 100000 (ratio_multi))
 	//m_ratio_needed = m_pm_divider * ratio_multi;
-	m_ratio = ((double)(12800000 * 8) / clock) * ratio_multi;
-	m_ratio_rev = ((double)clock / (12800000 * 8)) * ratio_multi;
+	m_ratio = (INT64)(12800000 * 8) * ratio_multi / clock;
+	m_ratio_rev = (INT64)clock * ratio_multi / (12800000 * 8);
 }
 
 INT32 sh4_get_cpu_speed() {

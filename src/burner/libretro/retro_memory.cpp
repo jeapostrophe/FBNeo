@@ -239,6 +239,11 @@ static int StateWriteAcb(BurnArea *pba)
 
 static int StateReadAcb(BurnArea *pba)
 {
+	// retro-trainer: an area named "tail: ..." is the last a driver scans, added since states were
+	// first written: one from before it ends here, and what the area holds stays as the driver left it
+	if (pba->szName && !strncmp(pba->szName, "tail: ", 6) && nStateTmpLen[nSavestateContext] == nTempSize)
+		return 0;
+
 	nStateTmpLen[nSavestateContext] += pba->nLen;
 	// size is bigger than the buffer we are loading from, abort
 	if (nStateTmpLen[nSavestateContext] > nTempSize)

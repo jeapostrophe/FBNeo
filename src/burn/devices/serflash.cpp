@@ -70,7 +70,7 @@ void serflash_scan(INT32 nAction, INT32 *pnMin)
 		SCAN_VAR(m_last_flash_cmd);
 
 		SCAN_VAR(m_flash_addr);
-		if (nAction & ACB_WRITE) m_busy_until = -1; // retro-trainer: not in the state (its format is unchanged)
+		if (nAction & ACB_WRITE) m_busy_until = -1; // the driver's own area has it, where the state holds one
 
 		ScanVar(m_flash_page_data, m_flash_page_size, "FlashPageData");
 	}
@@ -440,6 +440,16 @@ UINT8 serflash_ready_read()
 	}
 
 	return 1;
+}
+
+INT64 serflash_get_busy_until()
+{
+	return m_busy_until;
+}
+
+void serflash_set_busy_until(INT64 t)
+{
+	m_busy_until = t;
 }
 
 void serflash_set_read_timing(INT64 (*time_cb)(), INT64 read_time)

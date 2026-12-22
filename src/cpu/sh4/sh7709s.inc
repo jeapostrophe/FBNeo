@@ -126,11 +126,69 @@ static void sh7709s_power_on_registers()
 	m_sh3internal_upper[SH3_BSC_MCR] &= 0x0000ffff;
 }
 
-// retro-trainer: the model is not in the state, so states of the builds before it still load, and
-// loading one starts the model cold (the same from any load, whatever ran before it).
+// A load starts the model cold; a driver that keeps it (Sh3CacheTimingSave) then puts it back.
 static void sh7709s_state_loaded()
 {
 	sh7709s_reset();
+}
+
+struct sh7709s_state
+{
+	sh7709s_cache_entry cache[SH7709S_CACHE_BLOCKS][SH7709S_CACHE_ASSOCIATIVITY];
+	UINT64 last_op_cycle_count, cycle_base, mac_ready;
+	UINT32 wb_address, wb_active_cycles, burst_continuation_remaining_cycles, access_addr, pc;
+	UINT8 last_area_accessed, last_area_accessed_was_write, cache_port_free, data_accessed;
+};
+
+INT32 Sh3CacheTimingSize()
+{
+	return sizeof(sh7709s_state);
+}
+
+void Sh3CacheTimingSave(void *data)
+{
+	sh7709s_state s;
+	memset(&s, 0, sizeof(s)); // no byte of a state is left to chance, the padding's included
+	for (INT32 i = 0; i < SH7709S_CACHE_BLOCKS; i++) {
+		for (INT32 j = 0; j < SH7709S_CACHE_ASSOCIATIVITY; j++) {
+			s.cache[i][j].tag = m_cache[i][j].tag;
+			s.cache[i][j].lru = m_cache[i][j].lru;
+			s.cache[i][j].dirty = m_cache[i][j].dirty;
+		}
+	}
+	s.last_op_cycle_count = m_last_op_cycle_count;
+	s.cycle_base = sh7709s_cycle_base;
+	s.mac_ready = sh7709s_mac_ready;
+	s.wb_address = m_wb_address;
+	s.wb_active_cycles = m_wb_active_cycles;
+	s.burst_continuation_remaining_cycles = m_burst_continuation_remaining_cycles;
+	s.access_addr = sh7709s_access_addr;
+	s.pc = sh7709s_pc;
+	s.last_area_accessed = m_last_area_accessed;
+	s.last_area_accessed_was_write = m_last_area_accessed_was_write;
+	s.cache_port_free = m_cache_port_free;
+	s.data_accessed = sh7709s_data_accessed;
+	memcpy(data, &s, sizeof(s));
+}
+
+void Sh3CacheTimingLoad(const void *data)
+{
+	sh7709s_state s;
+	memcpy(&s, data, sizeof(s));
+	memcpy(m_cache, s.cache, sizeof(m_cache));
+	memset(m_set_mru, 0, sizeof(m_set_mru)); // a hint alone
+	m_last_op_cycle_count = s.last_op_cycle_count;
+	sh7709s_cycle_base = s.cycle_base;
+	sh7709s_mac_ready = s.mac_ready;
+	m_wb_address = s.wb_address;
+	m_wb_active_cycles = s.wb_active_cycles;
+	m_burst_continuation_remaining_cycles = s.burst_continuation_remaining_cycles;
+	sh7709s_access_addr = s.access_addr;
+	sh7709s_pc = s.pc;
+	m_last_area_accessed = s.last_area_accessed;
+	m_last_area_accessed_was_write = s.last_area_accessed_was_write;
+	m_cache_port_free = s.cache_port_free;
+	sh7709s_data_accessed = s.data_accessed;
 }
 
 // top 3 region bits allow for aliasing cached/uncached pointers to the same physical address
