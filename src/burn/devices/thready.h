@@ -429,9 +429,11 @@ struct threadystruct
 
 		our_callback = thread_callback;
 
-		INT32 our_thread_rv = pthread_create(&our_thread, NULL, ThreadyProc, NULL);
+		// The thread starts only once both semaphores exist, since it waits on our_event at once: a
+		// sem_init under a waiting thread clears its waiter count, and the next sem_post wakes nobody.
 		INT32 our_event_rv = sem_init(&our_event, 0, 0);
 		INT32 wait_event_rv = sem_init(&wait_event, 0, 0);
+		INT32 our_thread_rv = (our_event_rv == 0 && wait_event_rv == 0) ? pthread_create(&our_thread, NULL, ThreadyProc, NULL) : -1;
 
 		if (our_thread_rv == 0 && wait_event_rv == 0 && our_event_rv == 0) {
 			bprintf(0, _T("Thready: we're gonna git 'r dun!\n"));
