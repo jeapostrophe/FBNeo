@@ -10,6 +10,7 @@ Redistributions may not be sold, nor may they be used in a commercial product or
 #include "tiles_generic.h"
 #include "sh4_intf.h"
 #include "thready.h"
+#include "rt_frame_group.h"
 #include "rectangle.h"
 #include <math.h> // floor()
 
@@ -1043,6 +1044,15 @@ void epic12_wait_blitterthread()
 {
 	thready.notify_wait();
 }
+
+#ifdef __APPLE__
+INT32 epic12_frame_group(void *group)
+{
+	INT32 refused = thready.set_group(group);
+	if (refused) return -refused;
+	return (group != NULL && thready.thready_ok) ? 1 : 0;
+}
+#endif
 
 static void gfx_exec_write(UINT32 data)
 {

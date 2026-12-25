@@ -518,6 +518,9 @@ static void *ThreadyProc(void*) {
 
 
 #if (THREADY == THREADY_PTHREADAPL)
+#include <errno.h>
+#include <os/workgroup.h>
+
 static void *ThreadyProc(void*);
 
 struct threadystruct
@@ -534,11 +537,23 @@ struct threadystruct
 	char our_event_str[40];
 	char wait_event_str[40];
 
+	// The frontend's workgroup (rt_frame_group.h). `errand` and `wanted` are written by the emulation
+	// while the thread waits for our_event; `joined`, `token` and `refused` are the thread's own, and
+	// the emulation reads `refused` once the thread has answered.
+	INT32 errand;
+	os_workgroup_t wanted;
+	os_workgroup_t joined;
+	os_workgroup_join_token_s token;
+	INT32 refused;
+
 	void init(void (*thread_callback)()) {
 		thready_ok = 0;
 		ok_to_thread = 0;
 		ok_to_wait = 0;
 		end_thread = 0;
+		errand = 0;
+		wanted = joined = NULL;
+		refused = 0;
 
 		our_callback = thread_callback;
 
@@ -619,6 +634,40 @@ struct threadystruct
 			ok_to_wait = 0;
 		}
 	}
+
+	// The thread leaves the group it is in and joins `group`, if any; it has when this returns, with
+	// the errno of a refusal. The list being drawn is finished first; then the thread is woken for
+	// this alone and answers as it does for a list, so nothing is drawn meanwhile.
+	INT32 set_group(void *group) {
+		if (!thready_ok) return 0;
+		notify_wait();
+		wanted = (os_workgroup_t)group;
+		errand = 1;
+		sem_post(our_event);
+		while (sem_wait(wait_event) == -1 && errno == EINTR) {}
+		return refused;
+	}
+
+	// On the thread itself. It keeps the group for as long as it is in it.
+	void change_group(os_workgroup_t group) {
+		refused = 0;
+		if (__builtin_available(macOS 11.0, iOS 14.0, *)) {
+			if (joined != NULL) {
+				os_workgroup_leave(joined, &token);
+				os_release(joined);
+				joined = NULL;
+			}
+			if (group != NULL) {
+				refused = os_workgroup_join(group, &token);
+				if (refused == 0) {
+					os_retain(group);
+					joined = group;
+				}
+			}
+		} else if (group != NULL) {
+			refused = ENOTSUP;
+		}
+	}
 };
 
 static threadystruct thready;
@@ -627,10 +676,15 @@ static void *ThreadyProc(void*) {
 	do {
 		sem_wait(thready.our_event);
 
-		if (thready.end_thread == 0) {
+		if (thready.errand) {
+			thready.errand = 0;
+			thready.change_group(thready.wanted);
+			sem_post(thready.wait_event);
+		} else if (thready.end_thread == 0) {
 			thready.our_callback();
 			sem_post(thready.wait_event);
 		} else {
+			thready.change_group(NULL); // a thread must not end in a workgroup
 			sem_post(thready.wait_event);
 			thready.end_thread |= 0x100;
 			bprintf(0, _T("Thready: thread-event thread ending..\n"));

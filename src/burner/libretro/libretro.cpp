@@ -11,6 +11,7 @@
 #include "retro_common.h"
 #include "retro_input.h"
 #include "rt_write_watch.h"
+#include "rt_frame_group.h"
 #include "rt_clock.h"
 #include "retro_memory.h"
 #include "ugui_tools.h"
@@ -3266,3 +3267,11 @@ extern "C" RETRO_API void rt_clock_set(int64_t wall)
 {
 	rt_clock_wall = wall;
 }
+
+#ifdef __APPLE__
+/* retro-trainer's frame group (src/burn/rt_frame_group.h). */
+extern "C" RETRO_API int rt_frame_group(void *group)
+{
+	return epic12_frame_group(group);
+}
+#endif
