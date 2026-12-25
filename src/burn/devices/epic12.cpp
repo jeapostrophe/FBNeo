@@ -1044,6 +1044,18 @@ void epic12_wait_blitterthread()
 	thready.notify_wait();
 }
 
+#if (THREADY == THREADY_PTHREADAPL)
+int32_t epic12_drawing_group(void *group)
+{
+	return thready.set_group(group);
+}
+
+void epic12_drawing_said(struct rt_drawing_says *says)
+{
+	thready.said(says);
+}
+#endif
+
 static void gfx_exec_write(UINT32 data)
 {
 //	if ( ACCESSING_BITS_0_7 )

@@ -11,6 +11,7 @@
 #include "retro_common.h"
 #include "retro_input.h"
 #include "rt_write_watch.h"
+#include "rt_drawing.h"
 #include "rt_clock.h"
 #include "retro_memory.h"
 #include "ugui_tools.h"
@@ -3266,3 +3267,16 @@ extern "C" RETRO_API void rt_clock_set(int64_t wall)
 {
 	rt_clock_wall = wall;
 }
+
+#ifdef __APPLE__
+/* A trial of retro-trainer's (src/burn/rt_drawing.h). */
+extern "C" RETRO_API int32_t rt_drawing_group(void *group)
+{
+	return epic12_drawing_group(group);
+}
+
+extern "C" RETRO_API void rt_drawing_said(struct rt_drawing_says *says)
+{
+	epic12_drawing_said(says);
+}
+#endif

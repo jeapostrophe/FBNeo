@@ -518,6 +518,12 @@ static void *ThreadyProc(void*) {
 
 
 #if (THREADY == THREADY_PTHREADAPL)
+#include <atomic>
+#include <errno.h>
+#include <mach/mach_time.h>
+#include <os/workgroup.h>
+#include "../rt_drawing.h"
+
 static void *ThreadyProc(void*);
 
 struct threadystruct
@@ -534,11 +540,29 @@ struct threadystruct
 	char our_event_str[40];
 	char wait_event_str[40];
 
+	// The frontend's workgroup (rt_drawing.h). `errand` and `wanted` are the emulation thread's to
+	// write while the drawing thread waits for our_event, which it is then woken by; `joined`,
+	// `token` and `refused` are the drawing thread's, read while the emulation waits for its answer.
+	INT32 errand;
+	os_workgroup_t wanted;
+	os_workgroup_t joined;
+	os_workgroup_join_token_s token;
+	INT32 refused;
+	// In the clock's units. The drawing thread writes the second and third while it may be asked.
+	uint64_t waited;
+	std::atomic<uint64_t> drew;
+	std::atomic<uint64_t> lists;
+
 	void init(void (*thread_callback)()) {
 		thready_ok = 0;
 		ok_to_thread = 0;
 		ok_to_wait = 0;
 		end_thread = 0;
+		errand = 0;
+		wanted = joined = NULL;
+		refused = 0;
+		waited = 0;
+		drew = lists = 0;
 
 		our_callback = thread_callback;
 
@@ -615,9 +639,55 @@ struct threadystruct
 	}
 	void notify_wait() {
 		if (ok_to_wait) {
+			uint64_t from = mach_absolute_time();
 			sem_wait(wait_event);
+			waited += mach_absolute_time() - from;
 			ok_to_wait = 0;
 		}
+	}
+
+	// On the emulation thread. The list being drawn is finished first; then the thread is woken for
+	// this alone, and answers as it does for a list, so nothing is drawn meanwhile and it is back
+	// where it waits for one.
+	INT32 set_group(void *group) {
+		if (!thready_ok) return group ? ENOTSUP : 0;
+		notify_wait();
+		wanted = (os_workgroup_t)group;
+		errand = 1;
+		sem_post(our_event);
+		while (sem_wait(wait_event) == -1 && errno == EINTR) {}
+		return refused;
+	}
+
+	// On the drawing thread: it leaves the group it is in and joins `group`, if any.
+	void change_group(os_workgroup_t group) {
+		refused = 0;
+		if (__builtin_available(macOS 11.0, iOS 14.0, *)) {
+			if (joined != NULL) {
+				os_workgroup_leave(joined, &token);
+				os_release(joined);
+				joined = NULL;
+			}
+			if (group != NULL) {
+				refused = os_workgroup_join(group, &token);
+				if (refused == 0) {
+					os_retain(group);
+					joined = group;
+				}
+			}
+		} else if (group != NULL) {
+			refused = ENOTSUP;
+		}
+	}
+
+	void said(struct rt_drawing_says *says) {
+		mach_timebase_info_data_t base;
+		mach_timebase_info(&base);
+		says->waited_ns = waited * base.numer / base.denom;
+		says->drew_ns = drew * base.numer / base.denom;
+		says->lists = lists;
+		says->thread = thready_ok;
+		says->joined = thready_ok && joined != NULL;
 	}
 };
 
@@ -627,10 +697,18 @@ static void *ThreadyProc(void*) {
 	do {
 		sem_wait(thready.our_event);
 
-		if (thready.end_thread == 0) {
+		if (thready.errand) {
+			thready.errand = 0;
+			thready.change_group(thready.wanted);
+			sem_post(thready.wait_event);
+		} else if (thready.end_thread == 0) {
+			uint64_t from = mach_absolute_time();
 			thready.our_callback();
+			thready.drew += mach_absolute_time() - from;
+			thready.lists += 1;
 			sem_post(thready.wait_event);
 		} else {
+			thready.change_group(NULL); // a thread must not end in a workgroup
 			sem_post(thready.wait_event);
 			thready.end_thread |= 0x100;
 			bprintf(0, _T("Thready: thread-event thread ending..\n"));
